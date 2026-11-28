@@ -1,0 +1,66 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (Go ${{ matrix.go-version }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ["1.26", "stable"]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        exclude:
+          - go-version: "stable"
+            os: windows-latest
+          - go-version: "stable"
+            os: macos-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache: true
+
+      - name: Verify module integrity
+        run: go mod verify
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Run unit tests (race detector on Linux/macOS)
+        if: runner.os != 'Windows'
+        run: go test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
+
+      - name: Run unit tests (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: go test -shuffle=on -count=1 -coverprofile coverage.out ./...
+
+      - name: Run benchmarks smoke check
+        if: runner.os == 'Linux' && matrix.go-version == '1.26'
+        run: go test -run='^NONE$' -bench=. -benchmem -benchtime=100ms ./...
+
+      - name: Build all packages
+        run: go build ./...
+
+      - name: Upload coverage artifact
+        if: runner.os == 'Linux' && matrix.go-version == '1.26'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-profile
+          path: coverage.out
